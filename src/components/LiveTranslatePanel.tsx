@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Mic, MicOff, Volume2, X } from 'lucide-react';
-import { float32ToBase64Pcm16, PcmStreamPlayer } from '../lib/pcmAudio';
+import {
+  computeRmsLevel,
+  PcmStreamPlayer,
+  resampleFloat32ToBase64Pcm16,
+} from '../lib/pcmAudio';
 
 interface LiveTranslatePanelProps {
   onClose: () => void;
@@ -25,6 +29,24 @@ const PRESET_VOICES = [
   { id: 'Charon', label: 'Charon (Deep)' },
 ];
 
+function formatMicError(err: unknown): string {
+  if (err && typeof err === 'object' && 'name' in err) {
+    const name = String((err as { name?: unknown }).name || '');
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      return 'Microphone permission was blocked. Allow microphone access in your browser or site settings, then try again.';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return 'No microphone was found on this device. Connect a mic and try again.';
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      return 'Your microphone is busy in another app. Close other audio apps and try again.';
+    }
+  }
+  return err instanceof Error
+    ? err.message
+    : 'Could not start microphone for live speech translation.';
+}
+
 export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose }) => {
   const [targetLang, setTargetLang] = useState('bn');
   const [voiceName, setVoiceName] = useState('');
@@ -32,22 +54,50 @@ export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose 
   const [error, setError] = useState<string | null>(null);
   const [inputTranscript, setInputTranscript] = useState('');
   const [outputTranscript, setOutputTranscript] = useState('');
+  const [micLevel, setMicLevel] = useState(0);
 
   const wsRef = useRef<WebSocket | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
+  const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const silentGainRef = useRef<GainNode | null>(null);
   const playerRef = useRef<PcmStreamPlayer | null>(null);
   const isActiveRef = useRef(false);
+  const hasErrorRef = useRef(false);
+  const lastLevelUpdateRef = useRef(0);
 
-  const stopSession = () => {
+  const cleanupResources = (nextStatus?: 'idle' | 'error') => {
     isActiveRef.current = false;
+    setMicLevel(0);
+
     if (processorRef.current) {
-      processorRef.current.disconnect();
+      processorRef.current.onaudioprocess = null;
+      try {
+        processorRef.current.disconnect();
+      } catch {
+        // ignore
+      }
       processorRef.current = null;
     }
+    if (silentGainRef.current) {
+      try {
+        silentGainRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      silentGainRef.current = null;
+    }
+    if (sourceNodeRef.current) {
+      try {
+        sourceNodeRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      sourceNodeRef.current = null;
+    }
     if (inputCtxRef.current) {
-      void inputCtxRef.current.close();
+      void inputCtxRef.current.close().catch(() => undefined);
       inputCtxRef.current = null;
     }
     if (streamRef.current) {
@@ -55,26 +105,33 @@ export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose 
       streamRef.current = null;
     }
     if (wsRef.current) {
+      const ws = wsRef.current;
+      wsRef.current = null;
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
       try {
-        if (wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: 'stop' }));
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'stop' }));
         }
-        wsRef.current.close();
+        ws.close();
       } catch {
         // ignore
       }
-      wsRef.current = null;
     }
     if (playerRef.current) {
       playerRef.current.dispose();
       playerRef.current = null;
     }
-    setStatus('idle');
+    if (nextStatus) {
+      setStatus(nextStatus);
+    }
   };
 
   useEffect(() => {
     return () => {
-      stopSession();
+      cleanupResources();
     };
   }, []);
 
@@ -83,26 +140,92 @@ export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose 
     setInputTranscript('');
     setOutputTranscript('');
     setStatus('connecting');
+    hasErrorRef.current = false;
     isActiveRef.current = true;
 
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('This browser does not support microphone capture here. Open the app over HTTPS in Chrome, Safari, or Edge.');
+      setStatus('error');
+      isActiveRef.current = false;
+      return;
+    }
+
     try {
-      // Request microphone capture at 16kHz PCM
-      const mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!isActiveRef.current) {
-        for (const t of mediaStream.getTracks()) t.stop();
-        return;
-      }
-      streamRef.current = mediaStream;
+      // Create & resume both AudioContexts SYNCHRONOUSLY inside the click gesture
+      // so Safari, iOS, and Chrome never leave them suspended.
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const inputCtx = new AudioCtx();
+      inputCtxRef.current = inputCtx;
+      void inputCtx.resume().catch(() => undefined);
 
       const player = new PcmStreamPlayer();
       player.ensureContext();
       playerRef.current = player;
 
+      // Request microphone stream
+      const mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (!isActiveRef.current) {
+        for (const t of mediaStream.getTracks()) t.stop();
+        cleanupResources('idle');
+        return;
+      }
+      streamRef.current = mediaStream;
+
+      // Ensure input context is running after permission prompt
+      if (inputCtx.state === 'suspended') {
+        await inputCtx.resume().catch(() => undefined);
+      }
+
       const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const ws = new WebSocket(`${protocol}://${window.location.host}/api/live-translate`);
+      const wsUrl = `${protocol}://${window.location.host}/api/live-translate`;
+      const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
+      const startMicCapture = () => {
+        if (!isActiveRef.current || !inputCtxRef.current || !streamRef.current) return;
+        const ctx = inputCtxRef.current;
+        const source = ctx.createMediaStreamSource(streamRef.current);
+        sourceNodeRef.current = source;
+
+        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        processorRef.current = processor;
+
+        // Route through a muted GainNode so onaudioprocess fires without raw speaker feedback
+        const silentGain = ctx.createGain();
+        silentGain.gain.value = 0;
+        silentGainRef.current = silentGain;
+
+        processor.onaudioprocess = (ev) => {
+          if (!isActiveRef.current) return;
+          const channelData = ev.inputBuffer.getChannelData(0);
+
+          const now = performance.now();
+          if (now - lastLevelUpdateRef.current > 70) {
+            lastLevelUpdateRef.current = now;
+            setMicLevel(computeRmsLevel(channelData));
+          }
+
+          if (wsRef.current?.readyState === WebSocket.OPEN) {
+            const pcmBase64 = resampleFloat32ToBase64Pcm16(channelData, ctx.sampleRate, 16000);
+            wsRef.current.send(JSON.stringify({ audio: pcmBase64 }));
+          }
+        };
+
+        source.connect(processor);
+        processor.connect(silentGain);
+        silentGain.connect(ctx.destination);
+      };
+
       ws.onopen = () => {
+        if (!isActiveRef.current) return;
         ws.send(
           JSON.stringify({
             type: 'config',
@@ -110,21 +233,13 @@ export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose 
             voiceName: voiceName || undefined,
           })
         );
-
-        const inputCtx = new AudioContext({ sampleRate: 16000 });
-        inputCtxRef.current = inputCtx;
-        const source = inputCtx.createMediaStreamSource(mediaStream);
-        const processor = inputCtx.createScriptProcessor(4096, 1, 1);
-        processorRef.current = processor;
-
-        processor.onaudioprocess = (ev) => {
-          if (!isActiveRef.current || ws.readyState !== WebSocket.OPEN) return;
-          const pcmBase64 = float32ToBase64Pcm16(ev.inputBuffer.getChannelData(0));
-          ws.send(JSON.stringify({ audio: pcmBase64 }));
-        };
-
-        source.connect(processor);
-        processor.connect(inputCtx.destination);
+        try {
+          startMicCapture();
+        } catch (captureErr) {
+          hasErrorRef.current = true;
+          setError(formatMicError(captureErr));
+          cleanupResources('error');
+        }
       };
 
       ws.onmessage = (event) => {
@@ -133,6 +248,7 @@ export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose 
             type?: string;
             status?: string;
             message?: string;
+            code?: number;
             inputTranscript?: string;
             outputTranscript?: string;
             audio?: string;
@@ -141,9 +257,20 @@ export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose 
 
           if (msg.type === 'status' && msg.status === 'connected') {
             setStatus('live');
+          } else if (msg.type === 'status' && msg.status === 'closed') {
+            if (isActiveRef.current && !hasErrorRef.current) {
+              hasErrorRef.current = true;
+              setError(
+                msg.message
+                  ? `Translation session closed: ${msg.message}`
+                  : 'Live translation session disconnected. Please tap Start to reconnect.'
+              );
+              cleanupResources('error');
+            }
           } else if (msg.type === 'error') {
+            hasErrorRef.current = true;
             setError(msg.message || 'Live translation error.');
-            setStatus('error');
+            cleanupResources('error');
           }
           if (msg.inputTranscript) {
             setInputTranscript((prev) => `${prev} ${msg.inputTranscript}`.trim().slice(-600));
@@ -163,23 +290,23 @@ export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose 
       };
 
       ws.onerror = () => {
-        setError('Could not connect to live translation service.');
-        setStatus('error');
+        hasErrorRef.current = true;
+        setError('Could not connect to live translation service. Check your connection and try again.');
+        cleanupResources('error');
       };
 
-      ws.onclose = () => {
-        if (isActiveRef.current) {
-          stopSession();
+      ws.onclose = (ev) => {
+        if (!hasErrorRef.current && isActiveRef.current) {
+          hasErrorRef.current = true;
+          const detail = ev.reason ? ` (${ev.reason})` : ev.code && ev.code !== 1000 ? ` (code ${ev.code})` : '';
+          setError(`Live translation connection closed${detail}. Please try again.`);
+          cleanupResources('error');
         }
       };
     } catch (err) {
-      stopSession();
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Microphone permission is required for live speech translation.'
-      );
-      setStatus('error');
+      hasErrorRef.current = true;
+      setError(formatMicError(err));
+      cleanupResources('error');
     }
   };
 
@@ -206,7 +333,7 @@ export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose 
           <button
             type="button"
             onClick={() => {
-              stopSession();
+              cleanupResources('idle');
               onClose();
             }}
             aria-label="Close live translation"
@@ -260,7 +387,7 @@ export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose 
           {error && (
             <div
               role="alert"
-              className="rounded-2xl bg-[#7A3E2E]/10 border border-[#7A3E2E]/25 px-4 py-3 text-xs text-[#5C291B]"
+              className="rounded-2xl bg-[#7A3E2E]/10 border border-[#7A3E2E]/25 px-4 py-3 text-xs text-[#5C291B] leading-relaxed"
             >
               {error}
             </div>
@@ -269,9 +396,26 @@ export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose 
           {/* Transcript panes */}
           <div className="space-y-3">
             <div className="glass-inset rounded-2xl p-4 min-h-[76px]">
-              <p className="text-[11px] text-[#64584A] mb-1">Heard</p>
+              <div className="flex items-center justify-between gap-3 mb-1.5">
+                <p className="text-[11px] text-[#64584A]">
+                  {status === 'live' ? 'Heard · Listening' : 'Heard'}
+                </p>
+                {status === 'live' && (
+                  <div className="w-20 h-1.5 rounded-full bg-[#1F1A14]/10 overflow-hidden" aria-label="Microphone input level">
+                    <div
+                      className="h-full rounded-full bg-[#1F1A14]/75 transition-transform duration-75 origin-left"
+                      style={{ transform: `scaleX(${Math.max(0.06, micLevel)})` }}
+                    />
+                  </div>
+                )}
+              </div>
               <p className="text-sm text-[#1F1A14] leading-relaxed">
-                {inputTranscript || (status === 'live' ? 'Listening to your microphone...' : 'Press Start and speak aloud.')}
+                {inputTranscript ||
+                  (status === 'connecting'
+                    ? 'Connecting microphone...'
+                    : status === 'live'
+                    ? 'Speak clearly into your microphone...'
+                    : 'Press Start and speak aloud.')}
               </p>
             </div>
             <div className="glass-inset rounded-2xl p-4 min-h-[84px] ring-1 ring-white/40">
@@ -290,7 +434,7 @@ export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose 
             {status === 'live' || status === 'connecting' ? (
               <button
                 type="button"
-                onClick={stopSession}
+                onClick={() => cleanupResources('idle')}
                 className="min-h-[52px] px-8 rounded-full bg-[#7A3E2E] text-[#F4EDE0] text-sm font-medium inline-flex items-center gap-2.5 cursor-pointer"
               >
                 {status === 'connecting' ? (
@@ -307,7 +451,7 @@ export const LiveTranslatePanel: React.FC<LiveTranslatePanelProps> = ({ onClose 
                 className="glass-cta-dark min-h-[52px] px-8 rounded-full text-sm font-medium inline-flex items-center gap-2.5 cursor-pointer"
               >
                 <Mic className="w-4 h-4" />
-                <span>Start Live Translation</span>
+                <span>{status === 'error' ? 'Try Again' : 'Start Live Translation'}</span>
               </button>
             )}
           </div>

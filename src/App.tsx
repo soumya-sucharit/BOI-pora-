@@ -15,6 +15,8 @@ import type {
   UserPreferences,
 } from './types';
 import {
+  connectGoogleDrive,
+  formatAuthError,
   getAccessToken,
   googleSignIn,
   initAuth,
@@ -102,6 +104,7 @@ function BoiPoraApp() {
   });
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [showBasicFallback, setShowBasicFallback] = useState(false);
 
   // Core data state
   const [books, setBooks] = useState<BookRecord[]>([]);
@@ -145,11 +148,11 @@ function BoiPoraApp() {
 
   // Transient subtle toast
   const [toast, setToast] = useState<string | null>(null);
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, durationMs = 2800) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2800);
+    }, durationMs);
   }, []);
 
   const ownerId = user?.uid || 'local';
@@ -346,17 +349,40 @@ function BoiPoraApp() {
   }, [view, activeBookId, ownerId, user, activeBook?.currentPage]);
 
   // Auth actions
-  const handleSignIn = async () => {
+  const handleSignIn = async (includeDriveScope = true) => {
     setIsSigningIn(true);
     setAuthNotice(null);
+    setShowBasicFallback(false);
     try {
-      const result = await googleSignIn();
+      const result = await googleSignIn(includeDriveScope);
       setUser(result.user);
       setAccessToken(result.accessToken);
       setUseLocalMode(false);
       await hydrateForAccount(result.user);
-    } catch {
-      setAuthNotice('Sign-in was cancelled or blocked. Allow pop-ups and try again.');
+    } catch (err) {
+      console.error('Google Sign-In failed:', err);
+      const parsed = formatAuthError(err);
+      setAuthNotice(parsed.message);
+      setShowBasicFallback(includeDriveScope && parsed.canTryBasic);
+      if (user || useLocalMode) {
+        showToast(parsed.message, 6000);
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleConnectDrive = async () => {
+    setIsSigningIn(true);
+    try {
+      const result = await connectGoogleDrive();
+      setUser(result.user);
+      setAccessToken(result.accessToken);
+      showToast('Google Drive connected');
+    } catch (err) {
+      console.error('Google Drive connection failed:', err);
+      const parsed = formatAuthError(err);
+      showToast(parsed.message, 6000);
     } finally {
       setIsSigningIn(false);
     }
@@ -847,10 +873,12 @@ function BoiPoraApp() {
   if (!user && !useLocalMode) {
     return (
       <SignedOutLanding
-        onSignIn={() => void handleSignIn()}
+        onSignIn={() => void handleSignIn(true)}
+        onSignInBasic={() => void handleSignIn(false)}
         onUseLocalOffline={() => setUseLocalMode(true)}
         isSigningIn={isSigningIn}
         notice={authNotice}
+        showBasicFallback={showBasicFallback}
       />
     );
   }
@@ -894,7 +922,7 @@ function BoiPoraApp() {
             if (activeBook) setView('reader');
           }}
           onOpenPanel={setActivePanel}
-          onSignIn={() => void handleSignIn()}
+          onSignIn={() => void handleSignIn(true)}
           onSignOut={() => void handleSignOut()}
         />
       )}
@@ -946,7 +974,7 @@ function BoiPoraApp() {
           onAddDrivePdf={handleAddDrivePdf}
           onUpdateBookMeta={handleUpdateBookMeta}
           onDeleteBook={handleDeleteBook}
-          onRequestGoogleSignIn={() => void handleSignIn()}
+          onRequestGoogleSignIn={() => void (user ? handleConnectDrive() : handleSignIn(true))}
         />
       )}
 

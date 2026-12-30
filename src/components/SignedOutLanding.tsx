@@ -3,18 +3,22 @@ import { FolderOpen, Loader2 } from 'lucide-react';
 
 interface SignedOutLandingProps {
   onSignIn: () => void;
+  onSignInBasic?: () => void;
   onUseLocalOffline: () => void;
   isSigningIn: boolean;
   notice?: string | null;
+  showBasicFallback?: boolean;
 }
 
 const HERO_IMAGE = '/src/assets/images/boipora_hero_desk_1798633637422.jpg';
 
 export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
   onSignIn,
+  onSignInBasic,
   onUseLocalOffline,
   isSigningIn,
   notice,
+  showBasicFallback,
 }) => {
   return (
     <main className="relative min-h-screen w-full overflow-hidden bg-[#1D1813] flex flex-col justify-end lg:justify-between p-5 sm:p-10 lg:p-14">
@@ -62,9 +66,19 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
         {notice && (
           <div
             role="alert"
-            className="mb-5 rounded-xl bg-[#7A3E2E]/10 border border-[#7A3E2E]/22 px-4 py-3 text-xs sm:text-sm text-[#5C291B]"
+            className="mb-5 rounded-xl bg-[#7A3E2E]/10 border border-[#7A3E2E]/22 px-4 py-3 text-xs sm:text-sm text-[#5C291B] leading-relaxed"
           >
-            {notice}
+            <p>{notice}</p>
+            {showBasicFallback && onSignInBasic && (
+              <button
+                type="button"
+                onClick={onSignInBasic}
+                disabled={isSigningIn}
+                className="mt-2.5 text-xs font-medium underline underline-offset-4 text-[#5C291B] hover:text-[#1C1712] cursor-pointer disabled:opacity-50"
+              >
+                Try signing in without Google Drive access
+              </button>
+            )}
           </div>
         )}
 

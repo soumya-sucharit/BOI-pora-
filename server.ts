@@ -428,11 +428,18 @@ async function startServer() {
               }
             },
             onerror: (ev: ErrorEvent) => {
+              console.error('Gemini Live error:', ev?.message || ev);
               safeSend({ type: 'error', message: ev?.message || 'Live translation connection error.' });
             },
-            onclose: () => {
+            onclose: (ev: CloseEvent) => {
               if (!isClosing) {
-                safeSend({ type: 'status', status: 'closed' });
+                console.warn('Gemini Live closed unexpectedly:', ev?.code, ev?.reason);
+                safeSend({
+                  type: 'status',
+                  status: 'closed',
+                  code: ev?.code,
+                  message: ev?.reason || '',
+                });
               }
             },
           },
@@ -449,12 +456,17 @@ async function startServer() {
         while (pendingAudioChunks.length > 0 && liveSession) {
           const chunk = pendingAudioChunks.shift();
           if (chunk) {
-            liveSession.sendRealtimeInput({
-              audio: { data: chunk, mimeType: 'audio/pcm;rate=16000' },
-            });
+            try {
+              liveSession.sendRealtimeInput({
+                audio: { data: chunk, mimeType: 'audio/pcm;rate=16000' },
+              });
+            } catch (sendErr) {
+              console.error('Failed flushing queued audio chunk:', sendErr);
+            }
           }
         }
       } catch (err) {
+        console.error('Gemini Live connect failed:', err);
         const { message } = extractApiError(err);
         safeSend({ type: 'error', message });
       } finally {
@@ -492,9 +504,13 @@ async function startServer() {
 
         if (typeof msg.audio === 'string' && msg.audio.length > 0) {
           if (liveSession) {
-            liveSession.sendRealtimeInput({
-              audio: { data: msg.audio, mimeType: 'audio/pcm;rate=16000' },
-            });
+            try {
+              liveSession.sendRealtimeInput({
+                audio: { data: msg.audio, mimeType: 'audio/pcm;rate=16000' },
+              });
+            } catch (sendErr) {
+              console.error('Live sendRealtimeInput failed:', sendErr);
+            }
           } else {
             // Buffer briefly while connecting (cap queue)
             if (pendingAudioChunks.length < 25) {

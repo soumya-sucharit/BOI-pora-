@@ -1,4 +1,41 @@
-// 16kHz PCM encoding for microphone input & 24kHz PCM gapless playback for gemini-4-live-translate
+// Cross-browser PCM resampling (any hardware rate -> 16kHz PCM16) & 24kHz gapless playback
+
+export function computeRmsLevel(float32Array: Float32Array): number {
+  if (float32Array.length === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < float32Array.length; i++) {
+    const s = float32Array[i];
+    sum += s * s;
+  }
+  const rms = Math.sqrt(sum / float32Array.length);
+  return Math.min(1, rms * 4.5);
+}
+
+export function resampleFloat32ToBase64Pcm16(
+  input: Float32Array,
+  inputSampleRate: number,
+  targetSampleRate = 16000
+): string {
+  let samples: Float32Array;
+
+  if (!inputSampleRate || Math.abs(inputSampleRate - targetSampleRate) < 1) {
+    samples = input;
+  } else {
+    const ratio = inputSampleRate / targetSampleRate;
+    const outputLength = Math.max(1, Math.round(input.length / ratio));
+    samples = new Float32Array(outputLength);
+    for (let i = 0; i < outputLength; i++) {
+      const srcPos = i * ratio;
+      const idx = Math.floor(srcPos);
+      const frac = srcPos - idx;
+      const s0 = input[Math.min(idx, input.length - 1)] ?? 0;
+      const s1 = input[Math.min(idx + 1, input.length - 1)] ?? s0;
+      samples[i] = s0 + (s1 - s0) * frac;
+    }
+  }
+
+  return float32ToBase64Pcm16(samples);
+}
 
 export function float32ToBase64Pcm16(float32Array: Float32Array): string {
   const buffer = new ArrayBuffer(float32Array.length * 2);
@@ -20,15 +57,19 @@ export class PcmStreamPlayer {
   private ctx: AudioContext | null = null;
   private nextStartTime = 0;
   private activeSources = new Set<AudioBufferSourceNode>();
-  private readonly sampleRate = 24000;
+  private readonly inputSampleRate = 24000;
 
   ensureContext(): AudioContext {
     if (!this.ctx || this.ctx.state === 'closed') {
-      this.ctx = new AudioContext({ sampleRate: this.sampleRate });
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      // Use native device sample rate — Web Audio automatically resamples 24kHz buffers cleanly
+      this.ctx = new AudioCtx();
       this.nextStartTime = this.ctx.currentTime;
     }
     if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => undefined);
     }
     return this.ctx;
   }
@@ -49,7 +90,7 @@ export class PcmStreamPlayer {
       float32[i] = view.getInt16(i * 2, true) / 32768;
     }
 
-    const audioBuffer = ctx.createBuffer(1, sampleCount, this.sampleRate);
+    const audioBuffer = ctx.createBuffer(1, sampleCount, this.inputSampleRate);
     audioBuffer.copyToChannel(float32, 0);
 
     const source = ctx.createBufferSource();
@@ -83,7 +124,7 @@ export class PcmStreamPlayer {
   dispose(): void {
     this.interrupt();
     if (this.ctx && this.ctx.state !== 'closed') {
-      void this.ctx.close();
+      void this.ctx.close().catch(() => undefined);
     }
     this.ctx = null;
   }

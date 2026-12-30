@@ -1,0 +1,281 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateId(id) {
+      return id is string && id.size() == 10 && id.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.uid is string && data.uid == userId
+        && data.paperTextureEnabled is bool
+        && data.narrationSpeed is number && data.narrationSpeed >= 0.5 && data.narrationSpeed <= 2.5
+        && data.narrationVoice is string && data.narrationVoice.size() >= 1 && data.narrationVoice.size() <= 64
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('lastActiveBookId' in data) || (data.lastActiveBookId is string && data.lastActiveBookId.size() <= 128))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBook(data, userId, bookId) {
+      return data.id is string && data.id == bookId
+        && data.ownerId is string && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.author is string && data.author.size() <= 160
+        && data.sourceType is string && data.sourceType in ['device', 'drive']
+        && (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 200))
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 240))
+        && (!('fileSize' in data) || (data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 500000000))
+        && data.totalPages is int && data.totalPages >= 1 && data.totalPages <= 20000
+        && data.currentPage is int && data.currentPage >= 1 && data.currentPage <= 20000
+        && data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100
+        && (!('lastReadAt' in data) || data.lastReadAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNote(data, userId, bookId, noteId) {
+      return data.id is string && data.id == noteId
+        && data.ownerId is string && data.ownerId == userId
+        && data.bookId is string && data.bookId == bookId
+        && data.pageNumber is int && data.pageNumber >= 1 && data.pageNumber <= 20000
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 4000
+        && (!('excerpt' in data) || (data.excerpt is string && data.excerpt.size() <= 800))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWord(data, userId, bookId, wordId) {
+      return data.id is string && data.id == wordId
+        && data.ownerId is string && data.ownerId == userId
+        && data.bookId is string && data.bookId == bookId
+        && data.word is string && data.word.size() >= 1 && data.word.size() <= 120
+        && data.normalizedWord is string && data.normalizedWord.size() >= 1 && data.normalizedWord.size() <= 120
+        && data.banglaMeaning is string && data.banglaMeaning.size() <= 400
+        && data.simpleEnglishMeaning is string && data.simpleEnglishMeaning.size() <= 600
+        && (!('contextualMeaning' in data) || (data.contextualMeaning is string && data.contextualMeaning.size() <= 600))
+        && data.partOfSpeech is string && data.partOfSpeech.size() <= 80
+        && (!('phonetic' in data) || (data.phonetic is string && data.phonetic.size() <= 120))
+        && (!('exampleSentence' in data) || (data.exampleSentence is string && data.exampleSentence.size() <= 1000))
+        && data.pageNumber is int && data.pageNumber >= 1 && data.pageNumber <= 20000
+        && data.masteryLevel is int && data.masteryLevel >= 0 && data.masteryLevel <= 5
+        && data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLog(data, userId, bookId, dateId) {
+      return data.id is string && data.id == dateId
+        && data.ownerId is string && data.ownerId == userId
+        && data.bookId is string && data.bookId == bookId
+        && data.date is string && data.date == dateId
+        && data.pagesRead is int && data.pagesRead >= 0 && data.pagesRead <= 5000
+        && data.minutesRead is int && data.minutesRead >= 0 && data.minutesRead <= 1440
+        && data.lastPage is int && data.lastPage >= 1 && data.lastPage <= 20000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGuide(data, userId, bookId) {
+      return data.ownerId is string && data.ownerId == userId
+        && data.bookId is string && data.bookId == bookId
+        && data.overview is string && data.overview.size() <= 2000
+        && data.characters is list && data.characters.size() <= 30
+        && (data.characters.size() == 0 || data.characters[0] is map)
+        && data.themes is list && data.themes.size() <= 20
+        && (data.themes.size() == 0 || data.themes[0] is map)
+        && data.questions is list && data.questions.size() <= 20
+        && (data.questions.size() == 0 || data.questions[0] is string)
+        && data.hardWords is list && data.hardWords.size() <= 60
+        && (data.hardWords.size() == 0 || data.hardWords[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    function bookBelongsToOwner(userId, bookId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/books/$(bookId));
+    }
+
+    // Connection probe allowed for signed-in users
+    match /test/connection {
+      allow get: if false;
+    }
+
+    // User profile & preferences (strictly owner-only)
+    match /users/{userId}/profile/info {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().keys().hasAll(['uid', 'paperTextureEnabled', 'narrationSpeed', 'narrationVoice', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'displayName', 'email', 'lastActiveBookId', 'paperTextureEnabled', 'narrationSpeed', 'narrationVoice', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'lastActiveBookId', 'paperTextureEnabled', 'narrationSpeed', 'narrationVoice', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // User's personal books library
+    match /users/{userId}/books/{bookId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(bookId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(bookId)
+        && isValidBook(incoming(), userId, bookId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'title', 'author', 'sourceType', 'totalPages', 'currentPage', 'progressPercent', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'title', 'author', 'sourceType', 'driveFileId', 'fileName', 'fileSize', 'totalPages', 'currentPage', 'progressPercent', 'lastReadAt', 'createdAt', 'updatedAt'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(bookId)
+        && isValidBook(incoming(), userId, bookId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'author', 'totalPages', 'currentPage', 'progressPercent', 'lastReadAt', 'updatedAt']);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(bookId);
+
+      // Per-book notes
+      match /notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(bookId) && isValidId(noteId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidId(noteId)
+          && isValidNote(incoming(), userId, bookId, noteId)
+          && bookBelongsToOwner(userId, bookId)
+          && incoming().keys().hasAll(['id', 'ownerId', 'bookId', 'pageNumber', 'content', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'ownerId', 'bookId', 'pageNumber', 'content', 'excerpt', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidId(noteId)
+          && isValidNote(incoming(), userId, bookId, noteId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().bookId == existing().bookId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'pageNumber', 'excerpt', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(bookId) && isValidId(noteId);
+      }
+
+      // Per-book saved vocabulary words
+      match /words/{wordId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(bookId) && isValidId(wordId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidId(wordId)
+          && isValidWord(incoming(), userId, bookId, wordId)
+          && bookBelongsToOwner(userId, bookId)
+          && incoming().keys().hasAll(['id', 'ownerId', 'bookId', 'word', 'normalizedWord', 'banglaMeaning', 'simpleEnglishMeaning', 'partOfSpeech', 'pageNumber', 'masteryLevel', 'reviewCount', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'ownerId', 'bookId', 'word', 'normalizedWord', 'banglaMeaning', 'simpleEnglishMeaning', 'contextualMeaning', 'partOfSpeech', 'phonetic', 'exampleSentence', 'pageNumber', 'masteryLevel', 'reviewCount', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidId(wordId)
+          && isValidWord(incoming(), userId, bookId, wordId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().bookId == existing().bookId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['banglaMeaning', 'simpleEnglishMeaning', 'contextualMeaning', 'partOfSpeech', 'phonetic', 'exampleSentence', 'masteryLevel', 'reviewCount', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(bookId) && isValidId(wordId);
+      }
+
+      // Per-book daily reading logs
+      match /logs/{dateId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(bookId) && isValidDateId(dateId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidDateId(dateId)
+          && isValidLog(incoming(), userId, bookId, dateId)
+          && bookBelongsToOwner(userId, bookId)
+          && incoming().keys().hasAll(['id', 'ownerId', 'bookId', 'date', 'pagesRead', 'minutesRead', 'lastPage', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'ownerId', 'bookId', 'date', 'pagesRead', 'minutesRead', 'lastPage', 'updatedAt'])
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidDateId(dateId)
+          && isValidLog(incoming(), userId, bookId, dateId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().bookId == existing().bookId
+          && incoming().date == existing().date
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['pagesRead', 'minutesRead', 'lastPage', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(bookId) && isValidDateId(dateId);
+      }
+
+      // Per-book spoiler-free reading guide
+      match /guide/summary {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(bookId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidGuide(incoming(), userId, bookId)
+          && bookBelongsToOwner(userId, bookId)
+          && incoming().keys().hasAll(['ownerId', 'bookId', 'overview', 'characters', 'themes', 'questions', 'hardWords', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'bookId', 'overview', 'characters', 'themes', 'questions', 'hardWords', 'updatedAt'])
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidGuide(incoming(), userId, bookId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().bookId == existing().bookId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['overview', 'characters', 'themes', 'questions', 'hardWords', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(bookId);
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Boi Pora",
+  "description": "A serene, offline-ready PDF book reader with old paper texture, realistic page flips, instant Bangla & English dictionary, narration, study flashcards, spoiler-free guides, and live speech translation.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,328 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private reader profile and global reading preferences for a user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "lastActiveBookId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "paperTextureEnabled": {
+          "type": "boolean"
+        },
+        "narrationSpeed": {
+          "type": "number"
+        },
+        "narrationVoice": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "paperTextureEnabled", "narrationSpeed", "narrationVoice", "updatedAt"]
+    },
+    "BookRecord": {
+      "title": "BookRecord",
+      "description": "Metadata and reading progress for a user's PDF book. Actual PDF bytes are cached locally on the device.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["device", "drive"]
+        },
+        "driveFileId": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "fileSize": {
+          "type": "integer"
+        },
+        "totalPages": {
+          "type": "integer"
+        },
+        "currentPage": {
+          "type": "integer"
+        },
+        "progressPercent": {
+          "type": "number"
+        },
+        "lastReadAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "author", "sourceType", "totalPages", "currentPage", "progressPercent", "createdAt", "updatedAt"]
+    },
+    "BookNote": {
+      "title": "BookNote",
+      "description": "Personal note saved on a specific page of a book.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pageNumber": {
+          "type": "integer"
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "excerpt": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "bookId", "pageNumber", "content", "createdAt", "updatedAt"]
+    },
+    "SavedWord": {
+      "title": "SavedWord",
+      "description": "Vocabulary word saved from a book with Bangla and English meanings, pronunciation, and flashcard mastery.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "word": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "normalizedWord": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "banglaMeaning": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "simpleEnglishMeaning": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "contextualMeaning": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "partOfSpeech": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "phonetic": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "exampleSentence": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "pageNumber": {
+          "type": "integer"
+        },
+        "masteryLevel": {
+          "type": "integer"
+        },
+        "reviewCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "bookId", "word", "normalizedWord", "banglaMeaning", "simpleEnglishMeaning", "partOfSpeech", "pageNumber", "masteryLevel", "reviewCount", "createdAt", "updatedAt"]
+    },
+    "ReadingLog": {
+      "title": "ReadingLog",
+      "description": "Daily reading activity summary for a specific book.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[0-9\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "pagesRead": {
+          "type": "integer"
+        },
+        "minutesRead": {
+          "type": "integer"
+        },
+        "lastPage": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "bookId", "date", "pagesRead", "minutesRead", "lastPage", "updatedAt"]
+    },
+    "BookGuide": {
+      "title": "BookGuide",
+      "description": "Spoiler-free reading guide with characters, themes, discussion questions, and hard words with Bangla meanings.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "overview": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "characters": {
+          "type": "array"
+        },
+        "themes": {
+          "type": "array"
+        },
+        "questions": {
+          "type": "array"
+        },
+        "hardWords": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "bookId", "overview", "characters", "themes", "questions", "hardWords", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/info": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private reader profile and preferences."
+    },
+    "/users/{userId}/books/{bookId}": {
+      "schema": { "$ref": "#/entities/BookRecord" },
+      "description": "User's personal PDF book library metadata and reading progress."
+    },
+    "/users/{userId}/books/{bookId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/BookNote" },
+      "description": "Per-book personal notes."
+    },
+    "/users/{userId}/books/{bookId}/words/{wordId}": {
+      "schema": { "$ref": "#/entities/SavedWord" },
+      "description": "Per-book saved vocabulary words for flashcards and quiz."
+    },
+    "/users/{userId}/books/{bookId}/logs/{dateId}": {
+      "schema": { "$ref": "#/entities/ReadingLog" },
+      "description": "Per-book daily reading activity logs."
+    },
+    "/users/{userId}/books/{bookId}/guide/summary": {
+      "schema": { "$ref": "#/entities/BookGuide" },
+      "description": "Spoiler-free reading guide and hard words for the book."
+    }
+  }
+}

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Boi Pora">
+  <rect width="512" height="512" rx="96" fill="#241E18"/>
+  <path d="M132 146c0-18 15-32 33-32h71c22 0 40 18 40 40v232c0-17-14-31-31-31h-80c-18 0-33-15-33-33V146z" fill="#F4EDE0"/>
+  <path d="M380 146c0-18-15-32-33-32h-71c-22 0-40 18-40 40v232c0-17 14-31 31-31h80c18 0 33-15 33-33V146z" fill="#E6DAC2"/>
+  <path d="M256 154v232" stroke="#8C6A3B" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="256" cy="408" r="10" fill="#8C6A3B"/>
+</svg>
